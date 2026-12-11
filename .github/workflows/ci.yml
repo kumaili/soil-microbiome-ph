@@ -1,0 +1,108 @@
+name: Test, build and publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+
+  pipeline:
+    name: Run the Snakemake pipeline and render the report
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Run pipeline
+        run: uv run snakemake -s workflow/Snakefile --cores 2
+        env:
+          QUARTO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+      - name: Collect site
+        run: |
+          mkdir -p site
+          cp report/index.html site/index.html
+          cp results/metrics_*.csv results/permutation.json site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  pages:
+    name: Publish the report
+    if: github.event_name != 'pull_request'
+    needs: pipeline
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  docker:
+    name: Build, test and publish the container
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: soil-microbiome-ph:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start the service and ask it for a prediction
+        run: |
+          docker run -d --name svc -p 8000:8000 soil-microbiome-ph:ci
+          for i in $(seq 1 30); do curl -fsS http://localhost:8000/health && break || sleep 2; done
+          curl -fsS http://localhost:8000/health | tee health.json
+          grep -q '"status":"ok"' health.json
+          curl -fsS -X POST http://localhost:8000/predict -H 'content-type: application/json' \
+            -d '{"abundances": {"p__Acidobacteria;c__Acidobacteriia;o__Acidobacteriales;f__Koribacteraceae": 0.2, "p__Proteobacteria;c__Alphaproteobacteria;o__Rhizobiales;f__Hyphomicrobiaceae": 0.1}}' | tee prediction.json
+          grep -q '"ridge"' prediction.json
+          docker image ls soil-microbiome-ph:ci --format 'image size: {{.Size}}'
+          docker rm -f svc
+      - name: Log in to the GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:${{ github.sha }}
+          cache-from: type=gha

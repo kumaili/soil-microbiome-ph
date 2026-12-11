@@ -1,0 +1,9 @@
+.venv
+.git
+.snakemake
+data/raw
+results
+report/index.html
+report/index_files
+**/__pycache__
+.pytest_cache

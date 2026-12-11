@@ -1,0 +1,13 @@
+{
+  "samples_in_metadata": 844,
+  "samples_in_abundance_table": 844,
+  "samples_only_in_metadata": [],
+  "samples_only_in_abundance_table": [],
+  "asvs_in_taxonomy": 210672,
+  "asvs_in_abundance_table": 206722,
+  "asvs_without_taxonomy_row": 0,
+  "max_abundance_share_without_taxonomy": 0.0,
+  "taxa_after_aggregation": 832,
+  "row_sum_min": 0.9999999999999979,
+  "row_sum_max": 1.0000000000000013
+}

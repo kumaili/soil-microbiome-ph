@@ -1,0 +1,256 @@
+---
+title: "Can soil bacteria tell you the soil's pH?"
+subtitle: "Bacterial families from 844 soil samples, three ways of testing a model, and a neural network that does not beat ridge regression"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show the code"
+    embed-resources: true
+    theme: cosmo
+    fig-width: 7.5
+    fig-height: 4.2
+execute:
+  echo: true
+  warning: false
+jupyter: python3
+---
+
+```{python}
+#| label: setup
+import json
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import yaml
+
+root = Path("..") if Path("../config.yaml").exists() else Path(".")
+cfg = yaml.safe_load((root / "config.yaml").read_text())
+schemes = cfg["schemes"]
+metrics = pd.concat([pd.read_csv(root / f"results/metrics_{s}.csv") for s in schemes])
+overall = metrics[metrics.fold == "all"].set_index(["scheme", "model"])
+preds = {s: pd.read_csv(root / f"results/predictions_{s}.csv") for s in schemes}
+perm = json.loads((root / "results/permutation.json").read_text())
+spec = json.loads((root / "results/model/model.json").read_text())
+checks = json.loads((root / "data/processed/aggregate_checks.json").read_text())
+meta = pd.read_csv(root / "data/processed/samples.csv")
+
+names = {"mean": "Training mean", "study_mean": "Study mean", "ridge": "Ridge regression",
+         "random_forest": "Random forest", "mlp": "Neural network (PyTorch)"}
+scheme_names = {"random": "Random folds", "block": "Whole sites held out", "study": "Whole study held out"}
+colors = {"ridge": "#1b6ca8", "random_forest": "#3a9a5c", "mlp": "#c8553d", "mean": "#9a9a9a", "study_mean": "#6f6f6f"}
+plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "font.size": 10})
+
+def r2(scheme, model):
+    return overall.loc[(scheme, model), "r2"]
+```
+
+## The short answer
+
+Yes, with a caveat that matters more than the model. From the relative abundance of bacterial
+families alone, ridge regression explains
+**`{python} f"{r2('random','ridge'):.0%}"`** of the variation in soil pH when it is tested the usual
+way, **`{python} f"{r2('block','ridge'):.0%}"`** when whole sites are held out, and
+**`{python} f"{r2('study','ridge'):.0%}"`** when a whole study is held out.
+The honest number depends on the question: the first is inflated by leakage, the last is what to
+expect on soil from a lab the model has never seen.
+
+A small neural network (PyTorch) was tuned no harder than the baselines and does **not** beat ridge
+regression on the pooled score of any of the three tests. With 844 samples and a signal this
+linear, that is the expected result.
+
+## Data
+
+The data are the rarefied 16S rRNA abundance table published by Bickel and Or (2021), which merges
+three global soil surveys (Bahram et al. 2018; Thompson et al. 2017; Zhou et al. 2016).
+
+```{python}
+#| label: tbl-data
+#| tbl-cap: "Samples per study"
+tab = meta.groupby("study").agg(samples=("PH", "size"), distinct_pH_values=("PH", "nunique"),
+                                pH_mean=("PH", "mean"), pH_sd=("PH", "std")).round(2)
+tab.loc["all"] = [len(meta), meta.PH.nunique(), round(meta.PH.mean(), 2), round(meta.PH.std(), 2)]
+tab.astype({"samples": int, "distinct_pH_values": int})
+```
+
+- **`{python} f"{checks['asvs_in_abundance_table']:,}"`** sequence variants in
+  **`{python} checks['samples_in_abundance_table']`** samples were summed to
+  **`{python} checks['taxa_after_aggregation']`** taxa (family, or the deepest named rank above it).
+  Every sample ID matched the metadata, every sequence had a taxonomy row, and each sample still
+  sums to 1 after aggregation (`{python} f"{checks['row_sum_min']:.6f}"` to `{python} f"{checks['row_sum_max']:.6f}"`).
+- Features are centred log-ratios of taxa present in at least `{python} f"{cfg['prevalence']:.0%}"`
+  of the training samples (`{python} len(spec['taxa'])` taxa when all samples are used). The filter
+  and the scaling are fitted on the training fold only.
+
+::: {.callout-important}
+## The pH values are site-level, not one measurement per sample
+The table above shows far fewer distinct pH values than samples: neighbouring samples share the
+identical value, in one study only `{python} int(tab.loc['ZHOU','distinct_pH_values'])` values
+across `{python} int(tab.loc['ZHOU','samples'])` samples. The target therefore describes the site.
+That is why the way the data are split decides the result.
+:::
+
+## Three ways to test the same models
+
+| Test | What is held out | What it answers |
+|---|---|---|
+| Random folds | Random samples | Nothing useful here: a test sample's neighbours, with the same pH value, are in the training set |
+| Whole sites held out | Spatial groups: samples in the same 1° cell, or sharing identical site values | How well does it work at a new site within the surveyed studies? |
+| Whole study held out | One of the three studies | How well does it transfer to a different lab, region and protocol? |
+
+The spatial grouping gives `{python} perm['n_groups']` groups. The pipeline stops with an error if
+a group ever appears on both sides of a split.
+
+```{python}
+#| label: fig-r2
+#| fig-cap: "Variance explained (R²) by model and by test. Bars below zero are worse than predicting the overall mean."
+models = [m for m in cfg["models"]]
+fig, ax = plt.subplots()
+width = 0.16
+for i, m in enumerate(models):
+    vals = [r2(s, m) for s in schemes]
+    ax.bar(np.arange(len(schemes)) + (i - 2) * width, vals, width, label=names[m], color=colors[m])
+ax.axhline(0, color="black", lw=0.8)
+ax.set_xticks(np.arange(len(schemes)), [scheme_names[s] for s in schemes])
+ax.set_ylabel("R² on held-out samples")
+ax.legend(frameon=False, ncol=3, fontsize=8.5, loc="lower center", bbox_to_anchor=(0.5, 1.0))
+plt.show()
+```
+
+```{python}
+#| label: tbl-metrics
+#| tbl-cap: "Held-out performance. RMSE and MAE are in pH units."
+show = overall.reset_index()
+show["test"] = show.scheme.map(scheme_names)
+show["model"] = show.model.map(names)
+show[["test", "model", "r2", "rmse", "mae", "spearman"]].round(3).set_index(["test", "model"])
+```
+
+Two baselines keep the comparison honest. *Training mean* is the floor. *Study mean* is what you
+get from knowing only which study a sample came from; it shows how much of the apparent skill
+could be study identity alone.
+
+## Predicted against observed
+
+```{python}
+#| label: fig-scatter
+#| fig-cap: "Ridge regression, held-out predictions. Vertical stripes are samples that share one site-level pH value."
+#| fig-height: 3.6
+fig, axes = plt.subplots(1, 3, sharex=True, sharey=True, figsize=(9.5, 3.5))
+study_colors = {"EMP": "#1b6ca8", "EMBL": "#c8553d", "ZHOU": "#3a9a5c"}
+for ax, s in zip(axes, schemes):
+    d = preds[s]
+    for st, c in study_colors.items():
+        sel = d.study == st
+        ax.scatter(d.observed[sel], d.ridge[sel], s=7, alpha=0.5, color=c, label=st)
+    lim = [d.observed.min() - 0.2, d.observed.max() + 0.2]
+    ax.plot(lim, lim, color="black", lw=0.8)
+    ax.set_title(f"{scheme_names[s]}  (R² {r2(s,'ridge'):.2f})", fontsize=9.5)
+    ax.set_xlabel("Observed pH")
+axes[0].set_ylabel("Predicted pH")
+axes[0].legend(frameon=False, fontsize=8, title="Study")
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+#| label: tbl-study
+#| tbl-cap: "Leave-one-study-out, by held-out study (R² within that study)"
+ls = metrics[(metrics.scheme == "study") & (metrics.fold != "all")]
+ls = ls[ls.model.isin(["ridge", "random_forest", "mlp"])]
+ls.assign(model=ls.model.map(names)).pivot(index="fold", columns="model", values="r2").round(2).rename_axis("held-out study")
+```
+
+The ranking of the models changes from study to study (the network is ahead for one of them), which
+is a reminder that three folds are few. Within-study R² can also be low even when the pooled figure looks fine: a study with a
+narrow pH range gives the model little to explain, and a constant offset between labs counts fully
+against it.
+
+## Is it better than chance?
+
+The pH values were shuffled between spatial groups (not between single samples, which would make
+the test too easy) and the ridge model was cross-validated again, `{python} perm['n_permutations']` times.
+
+```{python}
+#| label: fig-null
+#| fig-cap: "Blocked cross-validated R² for shuffled targets (grey) and for the real data (line)."
+#| fig-height: 3.2
+fig, ax = plt.subplots()
+ax.hist(perm["null_r2"], bins=30, color="#b8b8b8")
+ax.axvline(perm["observed_r2"], color="#1b6ca8", lw=2)
+ax.set_xlabel("R² (whole sites held out, group-mean pH)")
+ax.set_ylabel("Permutations")
+plt.show()
+```
+
+The real data give R² = `{python} f"{perm['observed_r2']:.2f}"`; the best of the shuffled runs
+reached `{python} f"{perm['null_max']:.2f}"` (p = `{python} f"{perm['p_value']:.3f}"`, the smallest
+value `{python} perm['n_permutations']` permutations can give).
+
+## Which bacteria carry the signal?
+
+```{python}
+#| label: fig-taxa
+#| fig-cap: "Largest ridge coefficients (model fitted on all samples). Positive: more of this taxon goes with higher pH."
+#| fig-height: 5.6
+top = pd.DataFrame(json.loads((root / "results/model/ridge_top_taxa.json").read_text())).sort_values("coef")
+labels = [t.split(";")[-1].split("__")[-1] + "  (" + t.split(";")[0].split("__")[-1] + ")" for t in top.taxon]
+fig, ax = plt.subplots(figsize=(7.5, 5.6))
+ax.barh(labels, top.coef, color=np.where(top.coef > 0, "#1b6ca8", "#c8553d"))
+ax.axvline(0, color="black", lw=0.8)
+ax.set_xlabel("Ridge coefficient (pH units per standard deviation)")
+ax.tick_params(axis="y", labelsize=8)
+plt.tight_layout()
+plt.show()
+```
+
+These are coefficients of a regularised model on correlated, compositional features. They show
+which taxa the model leans on, not which taxa respond to pH.
+
+## The neural network
+
+```{python}
+#| label: fig-mlp
+#| fig-cap: "Training of the final network. Training stops when the validation loss has not improved for a set number of epochs; the best weights are kept."
+#| fig-height: 3.0
+hist = np.array(json.loads((root / "results/model/mlp_history.json").read_text()))
+fig, ax = plt.subplots()
+ax.plot(hist[:, 0], hist[:, 1], label="Training", color="#1b6ca8")
+ax.plot(hist[:, 0], hist[:, 2], label="Validation (held-out sites)", color="#c8553d")
+ax.set_xlabel("Epoch"); ax.set_ylabel("Mean squared error (standardised pH)")
+ax.legend(frameon=False)
+plt.show()
+```
+
+Two hidden layers (`{python} cfg['mlp']['hidden']`), dropout `{python} cfg['mlp']['dropout']`,
+Adam with weight decay, early stopping on sites the network does not train on. It was not tuned
+beyond these defaults, and neither were the baselines.
+
+## Limits
+
+- **The target is a site-level value.** It is not a pH measurement of the sequenced sample.
+- **Three studies only.** Leave-one-study-out has three folds; the estimate is rough.
+- **Family level.** About nine in ten sequence variants have no genus name, so finer taxonomy was not used.
+- **Relative abundances only.** The published table is already rarefied; raw counts are not available.
+- **No tuning.** A tuned network might do better; the point here is a fair comparison, not a record.
+
+## Reproduce
+
+```bash
+uv sync
+uv run snakemake -s workflow/Snakefile --cores 2
+```
+
+This rebuilds every number and figure on this page from the committed family table. Add
+`--forceall` to download the raw data from Zenodo and aggregate it again.
+
+## Data and references
+
+- Bickel S, Or D (2021). The chosen few: variations in common and rare soil bacteria across biomes. *ISME Journal* 15:3315–3325. doi:10.1038/s41396-021-00981-3. Data: doi:10.5281/zenodo.5088491 (CC BY 4.0).
+- Bickel S, Chen X, Papritz A, Or D (2019). A hierarchy of environmental covariates control the global biogeography of soil bacterial richness. *Scientific Reports* 9:12129.
+- Bahram M et al. (2018). Structure and function of the global topsoil microbiome. *Nature* 560:233–237.
+- Thompson LR et al. (2017). A communal catalogue reveals Earth's multiscale microbial diversity. *Nature* 551:457–463.
+- Zhou J et al. (2016). Temperature mediates continental-scale diversity of microbes in forest soils. *Nature Communications* 7:12083.

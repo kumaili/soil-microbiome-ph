@@ -1,0 +1,19 @@
+# All settings of the analysis live here.
+target: PH                 # column of data/processed/samples.csv to predict
+seed: 20261211
+prevalence: 0.10           # keep taxa present in at least this share of training samples
+pseudocount: 1.0e-5        # added before the centred log-ratio transform
+n_folds: 5
+grid_degrees: 1.0          # size of the spatial cells used to group nearby samples
+models: [mean, study_mean, ridge, random_forest, mlp]
+schemes: [random, block, study]
+mlp:
+  hidden: [64, 32]
+  dropout: 0.3
+  lr: 1.0e-3
+  weight_decay: 1.0e-3
+  max_epochs: 400
+  patience: 30
+random_forest:
+  n_estimators: 300
+permutations: 200

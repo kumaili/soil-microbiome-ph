@@ -1,0 +1,10 @@
+.venv/
+.snakemake/
+__pycache__/
+.pytest_cache/
+data/raw/
+results/
+report/index.html
+report/index_files/
+report/.quarto/
+.DS_Store

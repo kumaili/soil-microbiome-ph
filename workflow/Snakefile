@@ -1,0 +1,108 @@
+# Soil pH from bacterial community composition.
+#
+#   snakemake --cores 2                 rebuild results and the report from the committed family table
+#   snakemake --cores 2 --forceall      also re-download the raw data (21 MB zip, 780 MB unpacked) and re-aggregate it
+#
+# Run from the repository root:  snakemake -s workflow/Snakefile --cores 2
+
+configfile: "config.yaml"
+
+ZENODO = "https://zenodo.org/api/records/5088491/files/2021-07-08_chosen-few-abundance-table.zip/content"
+RAW = "data/raw/chosen-few"
+TABLE = "data/processed/family_table.csv"
+SAMPLES = "data/processed/samples.csv"
+SCHEMES = config["schemes"]
+
+
+rule all:
+    input:
+        "report/index.html",
+        "results/model/model.json",
+
+
+rule download:
+    output:
+        zip=temp("data/raw/chosen-few.zip"),
+    shell:
+        "curl -sSL --fail -o {output.zip} '{ZENODO}'"
+
+
+rule unpack:
+    input:
+        "data/raw/chosen-few.zip",
+    output:
+        abundance=f"{RAW}/abundance-table.csv",
+        asv=f"{RAW}/meta-ASV.csv",
+        samples=f"{RAW}/meta-samples.csv",
+    shell:
+        "unzip -o -q {input} -d {RAW} && touch {output}"
+
+
+# The aggregated table is committed (4 MB), so this rule only runs when it is
+# missing or when the run is forced.
+rule aggregate:
+    input:
+        abundance=ancient(f"{RAW}/abundance-table.csv"),
+        asv=ancient(f"{RAW}/meta-ASV.csv"),
+        samples=ancient(f"{RAW}/meta-samples.csv"),
+    output:
+        table=TABLE,
+        samples=SAMPLES,
+        checks="data/processed/aggregate_checks.json",
+    shell:
+        "python -m soilph.aggregate --abundance {input.abundance} --asv {input.asv} --samples {input.samples} "
+        "--out {output.table} --checks {output.checks} && cp {input.samples} {output.samples}"
+
+
+rule cross_validate:
+    input:
+        table=ancient(TABLE),
+        samples=ancient(SAMPLES),
+        config="config.yaml",
+    output:
+        predictions="results/predictions_{scheme}.csv",
+        metrics="results/metrics_{scheme}.csv",
+    threads: 2
+    shell:
+        "python -m soilph.cv --table {input.table} --samples {input.samples} --config {input.config} "
+        "--scheme {wildcards.scheme} --predictions {output.predictions} --metrics {output.metrics}"
+
+
+rule permutation_test:
+    input:
+        table=ancient(TABLE),
+        samples=ancient(SAMPLES),
+        config="config.yaml",
+    output:
+        "results/permutation.json",
+    shell:
+        "python -m soilph.null --table {input.table} --samples {input.samples} --config {input.config} --out {output}"
+
+
+rule train_final:
+    input:
+        table=ancient(TABLE),
+        samples=ancient(SAMPLES),
+        config="config.yaml",
+    output:
+        "results/model/model.json",
+        "results/model/mlp.pt",
+        "results/model/mlp_history.json",
+        "results/model/ridge_top_taxa.json",
+    shell:
+        "python -m soilph.train --table {input.table} --samples {input.samples} --config {input.config} --outdir results/model"
+
+
+rule report:
+    input:
+        qmd="report/index.qmd",
+        metrics=expand("results/metrics_{scheme}.csv", scheme=SCHEMES),
+        predictions=expand("results/predictions_{scheme}.csv", scheme=SCHEMES),
+        permutation="results/permutation.json",
+        model="results/model/model.json",
+        history="results/model/mlp_history.json",
+        top="results/model/ridge_top_taxa.json",
+    output:
+        "report/index.html",
+    shell:
+        "quarto render {input.qmd} --to html"
