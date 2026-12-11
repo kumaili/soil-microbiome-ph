@@ -1884,16 +1884,12 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
-    { name = "jupyter" },
-    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "pydantic" },
     { name = "pyyaml" },
-    { name = "quarto-cli" },
     { name = "scikit-learn" },
     { name = "scipy" },
-    { name = "snakemake" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
     { name = "uvicorn" },
@@ -1904,20 +1900,22 @@ dev = [
     { name = "httpx" },
     { name = "pytest" },
 ]
+pipeline = [
+    { name = "jupyter" },
+    { name = "matplotlib" },
+    { name = "quarto-cli" },
+    { name = "snakemake" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "jupyter", specifier = ">=1.1" },
-    { name = "matplotlib", specifier = ">=3.9" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6" },
-    { name = "quarto-cli", specifier = ">=1.5" },
     { name = "scikit-learn", specifier = ">=1.5" },
     { name = "scipy", specifier = ">=1.13" },
-    { name = "snakemake", specifier = ">=8.20" },
     { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.4" },
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.4", index = "https://download.pytorch.org/whl/cpu" },
     { name = "uvicorn", specifier = ">=0.30" },
@@ -1927,6 +1925,12 @@ requires-dist = [
 dev = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "pytest", specifier = ">=8" },
+]
+pipeline = [
+    { name = "jupyter", specifier = ">=1.1" },
+    { name = "matplotlib", specifier = ">=3.9" },
+    { name = "quarto-cli", specifier = ">=1.5" },
+    { name = "snakemake", specifier = ">=8.20" },
 ]
 
 [[package]]

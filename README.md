@@ -25,7 +25,7 @@ A small, fully reproducible study: predict soil pH from the relative abundance o
 | Leakage-safe splitting: spatial groups, leave-one-study-out | NumPy, scikit-learn | `soilph/data.py`, `soilph/cv.py` |
 | Report with every figure rebuilt from the results | Quarto | `report/index.qmd` |
 | Prediction service (`/health`, `/predict`) | FastAPI, Pydantic | `soilph/api.py` |
-| Container that serves the model or runs the pipeline | Docker | `Dockerfile` |
+| Container that serves the final model (CPU-only PyTorch) | Docker | `Dockerfile` |
 | Tests on a synthetic dataset with a planted signal | pytest | `tests/` |
 | CI: tests, full pipeline, report to GitHub Pages, image to the GitHub Container Registry | GitHub Actions | `.github/workflows/ci.yml` |
 
