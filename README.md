@@ -72,7 +72,7 @@ Changes made: amplicon sequence variants were summed to family level (or the dee
 
 ## About
 
-A personal project (2026) by Syed Ali Komail Raza. I chose the question and the dataset, and the validation design follows the leakage and batch problems I dealt with in my PhD on plant microbiomes.
+A personal project (2026) by Syed Ali Komail Raza. I chose the topic, and the validation design follows the leakage and batch problems I dealt with in my PhD on plant microbiomes.
 
 ## Licence
 
